@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.2-beta] - 2026-11-27
+
+- Use Core 0.0.9-beta transport settings and include the adapter artifact and version in requests to PAM and IDaaS.
+- Support independent builder transport, configured factory timeouts, and normalized Developer API endpoints.
+
 ## [0.0.1-beta] - 2026-06-14
 
 ### Added
