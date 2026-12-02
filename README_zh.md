@@ -3,7 +3,7 @@
 [![Java Version](https://img.shields.io/badge/java-8%2B-blue)](https://www.java.com/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.1--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.2--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
 
 简体中文 | [English](README.md)
 
@@ -35,7 +35,7 @@ IDaaS（身份即服务）AKless AWS 适配器的 Java SDK —— 通过 IDaaS P
 
 - Java >= 8
 - 依赖：
-  - com.cloud-idaas:idaas-java-core-sdk >= 0.0.6-beta
+  - com.cloud-idaas:idaas-java-core-sdk >= 0.0.9-beta
   - software.amazon.awssdk:auth >= 2.25.0
 
 ## 安装
@@ -46,7 +46,7 @@ IDaaS（身份即服务）AKless AWS 适配器的 Java SDK —— 通过 IDaaS P
 <dependency>
     <groupId>com.cloud-idaas</groupId>
     <artifactId>idaas-java-akless-aws-adapter</artifactId>
-    <version>0.0.1-beta</version>
+    <version>0.0.2-beta</version>
 </dependency>
 ```
 
@@ -202,6 +202,8 @@ S3Client s3 = S3Client.builder()
 | roleArn | String | 是 | - | 云账号角色 ARN |
 | connectionTimeout | Integer | 否 | 5000 | 连接超时时间（毫秒） |
 | readTimeout | Integer | 否 | 10000 | 读取超时时间（毫秒） |
+
+无参 Builder 采用 Core HttpConfiguration 的默认超时。适配器创建传输时，Builder 显式设置的超时优先于 HttpConfiguration。注入自定义 HTTP 客户端时，请在该客户端配置连接和读取超时；同时指定 Builder 超时会在 build() 阶段报错。PAM 请求应使用 HTTPS 保护传输中的凭据。显式 HTTP 端点仍可用于本地联调，并会记录警告。 端点可填写 HTTP(S) 基址或裸主机，不得内嵌账号、查询参数或片段。原先依赖工厂 TLS 或传输设置的独立 Builder 可通过 builder(HttpConfiguration) 显式传入。
 
 #### 核心方法
 

@@ -23,12 +23,12 @@
         <dependency>
             <groupId>com.cloud-idaas</groupId>
             <artifactId>idaas-java-akless-aws-adapter</artifactId>
-            <version>0.0.1-beta</version>
+            <version>0.0.2-beta</version>
         </dependency>
         <dependency>
             <groupId>com.cloud-idaas</groupId>
             <artifactId>idaas-java-core-sdk</artifactId>
-            <version>0.0.6-beta</version>
+            <version>0.0.9-beta</version>
         </dependency>
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
