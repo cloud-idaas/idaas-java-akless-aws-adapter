@@ -49,8 +49,11 @@ public class IDaaSPamAwsCredentialsProvider
     static final List<String> COMPONENTS = Collections.singletonList(UserAgentConfig.component(
             IDaaSPamAwsCredentialsProvider.class, "version.properties", "idaas-java-akless-aws-adapter"));
 
+    private static final int MIN_DURATION_SECONDS = 900;
+    private static final int MAX_DURATION_SECONDS = 43200;
 
     private final String roleArn;
+    private final Integer durationSeconds;
 
     // Volatile: updated during refresh which may be triggered from different threads.
     private volatile String oidcToken;
@@ -98,6 +101,11 @@ public class IDaaSPamAwsCredentialsProvider
         }
         this.developerApiEndpoint = absoluteEndpoint.replaceAll("/+$", "");
         this.roleArn = builder.roleArn;
+        this.durationSeconds = builder.durationSeconds;
+        if (durationSeconds != null && (durationSeconds < MIN_DURATION_SECONDS || durationSeconds > MAX_DURATION_SECONDS)) {
+            throw new IllegalArgumentException(String.format("durationSeconds must be between %d and %d inclusive.",
+                    MIN_DURATION_SECONDS, MAX_DURATION_SECONDS));
+        }
         this.oidcTokenProvider = builder.oidcTokenProvider;
         this.httpConfiguration = HttpConfiguration.copy(builder.httpConfiguration);
         if (httpConfiguration.getHttpClient() != null && (builder.connectionTimeout != null || builder.readTimeout != null)) {
@@ -157,6 +165,9 @@ public class IDaaSPamAwsCredentialsProvider
         this.oidcToken = token;
         Map<String, String> queries = new HashMap<>();
         queries.put(RequestConstants.CLOUD_ACCOUNT_ROLE_EXTERNAL_ID, this.roleArn);
+        if (durationSeconds != null) {
+            queries.put(RequestConstants.DURATION_SECONDS, durationSeconds.toString());
+        }
         String url = RequestUtil.composeUrl(this.developerApiEndpoint, this.developerApiPath, queries);
         Map<String, List<String>> headers = new HashMap<>();
         headers.put(HttpConstants.USER_AGENT, Collections.singletonList(
@@ -194,6 +205,7 @@ public class IDaaSPamAwsCredentialsProvider
 
         return RefreshResult.builder(credential)
                 .expiresAt(expiry)
+                .preserveRefreshTimes()
                 .staleTime(staleTime)
                 .prefetchTime(prefetchTime)
                 .build();
@@ -255,6 +267,11 @@ public class IDaaSPamAwsCredentialsProvider
 
         Builder roleArn(String roleArn);
 
+        /** Requests 900 to 43200 seconds, subject to the cloud role's limit. Null uses the server default. */
+        default Builder durationSeconds(Integer durationSeconds) {
+            throw new UnsupportedOperationException("This builder does not support configuring durationSeconds");
+        }
+
         Builder connectionTimeout(Integer connectionTimeout);
 
         Builder readTimeout(Integer readTimeout);
@@ -273,12 +290,14 @@ public class IDaaSPamAwsCredentialsProvider
         private final HttpConfiguration httpConfiguration;
 
         private BuilderImpl(HttpConfiguration configuration, Clock clock) {
+            asyncCredentialUpdateEnabled(true);
             withClock(clock);
             staleValueBehavior(StaleValueBehavior.LENIENT);
             this.httpConfiguration = HttpConfiguration.copy(Objects.requireNonNull(configuration, "configuration"));
         }
 
         private String roleArn;
+        private Integer durationSeconds;
         private Integer connectionTimeout;
         private Integer readTimeout;
 
@@ -303,6 +322,12 @@ public class IDaaSPamAwsCredentialsProvider
         @Override
         public Builder staleValueBehavior(StaleValueBehavior policy) {
             return super.staleValueBehavior(policy);
+        }
+
+        @Override
+        public Builder durationSeconds(Integer durationSeconds) {
+            this.durationSeconds = durationSeconds;
+            return this;
         }
 
         @Override

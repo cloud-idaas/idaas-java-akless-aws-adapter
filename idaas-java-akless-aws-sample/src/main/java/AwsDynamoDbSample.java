@@ -19,9 +19,9 @@ public class AwsDynamoDbSample {
         // 1. Initialize IDaaS Core SDK
         IDaaSCredentialProviderFactory.init();
 
-        // 2. Create AWS credentials provider via factory
+        // 2. Create AWS credentials provider via factory and request a 30-minute STS session
         AwsCredentialsProvider credentialsProvider =
-                IDaaSPamAklessCredentialFactory.getAwsCredentialsProvider("your-role-arn");
+                IDaaSPamAklessCredentialFactory.getAwsCredentialsProvider("your-role-arn", 1800);
 
         // 3. Create DynamoDB client with IDaaS credentials
         DynamoDbClient dynamoDb = DynamoDbClient.builder()

@@ -23,7 +23,7 @@ public class AwsS3Sample {
 
         // 2. Create AWS credentials provider via factory
         AwsCredentialsProvider credentialsProvider =
-                IDaaSPamAklessCredentialFactory.getAwsCredentialsProvider("your-role-arn");
+                IDaaSPamAklessCredentialFactory.getAwsCredentialsProvider("your-role-arn", 1800);
 
         // 3. Create S3 client with IDaaS credentials
         S3Client s3 = S3Client.builder()

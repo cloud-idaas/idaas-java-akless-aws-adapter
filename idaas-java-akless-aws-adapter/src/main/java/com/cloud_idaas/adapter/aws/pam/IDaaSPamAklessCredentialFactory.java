@@ -24,6 +24,18 @@ public class IDaaSPamAklessCredentialFactory {
      * @return an {@link IDaaSPamAwsCredentialsProvider} backed by IDaaS PAM
      */
     public static IDaaSPamAwsCredentialsProvider getAwsCredentialsProvider(String roleArn) {
+        return getAwsCredentialsProvider(roleArn, null);
+    }
+
+    /**
+     * Creates an AWS credentials provider using Core SDK configuration and an optional STS duration.
+     *
+     * @param roleArn Cloud Account Role ARN
+     * @param durationSeconds requested STS duration from 900 to 43200 seconds, or null for the PAM default
+     * @return an {@link IDaaSPamAwsCredentialsProvider} backed by IDaaS PAM
+     * @throws IllegalArgumentException if the requested duration is outside the supported range
+     */
+    public static IDaaSPamAwsCredentialsProvider getAwsCredentialsProvider(String roleArn, Integer durationSeconds) {
         return UserAgentContext.withComponents(IDaaSPamAwsCredentialsProvider.COMPONENTS, () -> {
             // A null scope selects the configured default permission set.
             IDaaSCredentialProviderFactory.RequestContext context =
@@ -34,6 +46,7 @@ public class IDaaSPamAklessCredentialFactory {
                     .developerApiEndpoint(context.getDeveloperApiEndpoint())
                     .idaasInstanceId(context.getIdaasInstanceId())
                     .roleArn(roleArn)
+                    .durationSeconds(durationSeconds)
                     .build();
         });
     }

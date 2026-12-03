@@ -13,4 +13,6 @@ public final class RequestConstants {
 
     /** Query parameter key for the role external ID. */
     public static final String CLOUD_ACCOUNT_ROLE_EXTERNAL_ID = "cloudAccountRoleExternalId";
+
+    public static final String DURATION_SECONDS = "durationSeconds";
 }

@@ -3,7 +3,7 @@
 [![Java Version](https://img.shields.io/badge/java-8%2B-blue)](https://www.java.com/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.2--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.3--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
 
 [简体中文](README_zh.md) | English
 
@@ -35,7 +35,7 @@ Java SDK for IDaaS (Identity as a Service) AKless AWS Adapter — Enables AK-fre
 
 - Java >= 8
 - Dependencies:
-  - com.cloud-idaas:idaas-java-core-sdk >= 0.0.9-beta
+  - com.cloud-idaas:idaas-java-core-sdk >= 0.0.10-beta
   - software.amazon.awssdk:auth >= 2.25.0
 
 ## Installation
@@ -46,7 +46,7 @@ Add the following dependency to your `pom.xml`:
 <dependency>
     <groupId>com.cloud-idaas</groupId>
     <artifactId>idaas-java-akless-aws-adapter</artifactId>
-    <version>0.0.2-beta</version>
+    <version>0.0.3-beta</version>
 </dependency>
 ```
 
@@ -139,7 +139,7 @@ IDaaSCredentialProviderFactory.init();
 
 // Create credentials provider
 AwsCredentialsProvider credentialsProvider =
-    IDaaSPamAklessCredentialFactory.getAwsCredentialsProvider("your-role-arn");
+    IDaaSPamAklessCredentialFactory.getAwsCredentialsProvider("your-role-arn", 1800);
 
 // Create DynamoDB client
 DynamoDbClient dynamoDb = DynamoDbClient.builder()
@@ -187,6 +187,7 @@ Factory class providing a static method to create credential providers. Automati
 | Method | Return Type | Description |
 |--------|-------------|-------------|
 | `getAwsCredentialsProvider(String roleArn)` | `IDaaSPamAwsCredentialsProvider` | Creates a provider using Core SDK Factory configuration |
+| `getAwsCredentialsProvider(String roleArn, Integer durationSeconds)` | `IDaaSPamAwsCredentialsProvider` | Requests an STS duration of 900–43200 seconds. Use `null` for the PAM default. |
 
 ### IDaaSPamAwsCredentialsProvider
 
@@ -202,6 +203,10 @@ Core credentials provider that implements `AwsCredentialsProvider`. Obtains AWS 
 | roleArn | String | Yes | - | Cloud Account Role ARN |
 | connectionTimeout | Integer | No | 5000 | Connection timeout in milliseconds |
 | readTimeout | Integer | No | 10000 | Read timeout in milliseconds |
+| durationSeconds | Integer | No | PAM default | Requested STS duration in seconds (900–43200). Set this on the builder. |
+| asyncCredentialUpdateEnabled | boolean | No | true | Set to false to prefetch on the calling thread. |
+
+The role-only factory uses the PAM default duration. Reuse the provider across requests to benefit from its cache.
 
 The no-argument builder uses Core HttpConfiguration defaults. For the adapter-owned transport, explicit builder timeouts override HttpConfiguration settings. When injecting an HTTP client, set the socket timeouts on that client. Combining an injected client with a builder timeout override fails during build(). Use HTTPS for PAM requests to protect credentials in transit. Explicit HTTP endpoints retain support for local integration and emit a warning. Supply an HTTP(S) base URL or bare host without embedded credentials, a query, or a fragment. Existing standalone builders that need factory-configured TLS or transport settings can pass them to builder(HttpConfiguration).
 
