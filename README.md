@@ -3,11 +3,17 @@
 [![Java Version](https://img.shields.io/badge/java-8%2B-blue)](https://www.java.com/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.3--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.4--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
 
 [简体中文](README_zh.md) | English
 
 Java SDK for IDaaS (Identity as a Service) AKless AWS Adapter — Enables AK-free authentication for AWS services using IDaaS PAM (Privileged Access Management) to obtain AWS STS temporary credentials.
+
+## HTTPS proxy
+
+Call `close()` on the PAM credentials provider after use. Only its SDK-managed HTTP pool is released. Injected HTTP clients remain caller-owned.
+
+The factory retains the Core proxy snapshot for IDaaS STS requests. Use the provider builder with an explicit `HttpConfiguration` to select a different route. Cloud service clients use their own transport settings.
 
 ## How It Works
 
@@ -35,7 +41,7 @@ Java SDK for IDaaS (Identity as a Service) AKless AWS Adapter — Enables AK-fre
 
 - Java >= 8
 - Dependencies:
-  - com.cloud-idaas:idaas-java-core-sdk >= 0.0.10-beta
+  - com.cloud-idaas:idaas-java-core-sdk >= 0.1.0-beta
   - software.amazon.awssdk:auth >= 2.25.0
 
 ## Installation
@@ -46,7 +52,7 @@ Add the following dependency to your `pom.xml`:
 <dependency>
     <groupId>com.cloud-idaas</groupId>
     <artifactId>idaas-java-akless-aws-adapter</artifactId>
-    <version>0.0.3-beta</version>
+    <version>0.1.0-beta</version>
 </dependency>
 ```
 
@@ -222,6 +228,18 @@ The no-argument builder uses Core HttpConfiguration defaults. For the adapter-ow
 |----------|-------------|
 | `CLOUD_IDAAS_CONFIG_PATH` | Path to the IDaaS configuration file. Defaults to `cloud_idaas.json` in the classpath |
 | `IDAAS_CLIENT_SECRET` | Client secret for IDaaS authentication. Recommended over storing secrets in the config file |
+
+## Upgrading to 0.1.0-beta
+
+A safe service code such as `service_unavailable` can replace the numeric fallback `503`. Use the HTTP status for status checks. HTTP 4xx remains `ClientException` and 5xx remains `ServerException`. Pass the caught exception to `com.cloud_idaas.core.exception.ErrorClassifier.classify(error)` and use `getKind()`, `isThrottling()` and `isRetryable()` to decide how to handle it. Record `getRequestId()` when available. Avoid logging response bodies or credentials.
+
+Ordinary renewal failures keep valid credentials. Before the stale threshold, failed prefetch allows continued use. At that threshold only `LENIENT` can fall back after a failed refresh. `STRICT` reports failure. Both modes observe cooldowns of 1, 2, 4, 8 and then 10 seconds with up to 20% added jitter. A valid `Retry-After` can extend the wait up to 60 seconds.
+
+Cold starts have no local cooldown. Expiration clears the previous local cooldown once and preserves server limits. The first eligible call starts one shared refresh. Failure starts a new cooldown at one second. Expired credentials are never returned.
+
+Only throttling without valid STS credentials triggers up to three short retries by the shared refresh. The 2-second budget limits scheduled backoffs. A late wake-up counts against future waits. The scheduled retry still runs if the 3500 ms budget and caller deadline allow it. The 3,500 ms budget includes network time and sleep and limits when another retry may start. An in-flight request can still succeed later. A waiter can time out independently.
+
+Treat `ThrottlingException` as throttling even on HTTP 400.
 
 ## Support and Feedback
 

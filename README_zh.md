@@ -3,11 +3,17 @@
 [![Java Version](https://img.shields.io/badge/java-8%2B-blue)](https://www.java.com/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.3--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.4--beta-blue)](https://github.com/cloud-idaas/idaas-java-akless-aws-adapter)
 
 简体中文 | [English](README.md)
 
 IDaaS（身份即服务）AKless AWS 适配器的 Java SDK —— 通过 IDaaS PAM（特权访问管理）获取 AWS STS 临时凭证，实现无 AccessKey 访问 AWS 服务。
+
+## HTTPS 代理
+
+PAM 凭据提供者使用完毕后请调用 `close()`。仅释放 SDK 自建的 HTTP 连接池，注入的客户端仍由调用方管理。
+
+通过工厂向 IDaaS 查询 STS 凭据时继承 Core 的代理路由。可向 Provider 的构造器传入独立的 `HttpConfiguration`。云服务业务客户端自行管理网络出口。
 
 ## 工作原理
 
@@ -35,7 +41,7 @@ IDaaS（身份即服务）AKless AWS 适配器的 Java SDK —— 通过 IDaaS P
 
 - Java >= 8
 - 依赖：
-  - com.cloud-idaas:idaas-java-core-sdk >= 0.0.10-beta
+  - com.cloud-idaas:idaas-java-core-sdk >= 0.1.0-beta
   - software.amazon.awssdk:auth >= 2.25.0
 
 ## 安装
@@ -46,7 +52,7 @@ IDaaS（身份即服务）AKless AWS 适配器的 Java SDK —— 通过 IDaaS P
 <dependency>
     <groupId>com.cloud-idaas</groupId>
     <artifactId>idaas-java-akless-aws-adapter</artifactId>
-    <version>0.0.3-beta</version>
+    <version>0.1.0-beta</version>
 </dependency>
 ```
 
@@ -222,6 +228,18 @@ S3Client s3 = S3Client.builder()
 |------|------|
 | `CLOUD_IDAAS_CONFIG_PATH` | IDaaS 配置文件路径，默认从 classpath 中加载 `cloud_idaas.json` |
 | `IDAAS_CLIENT_SECRET` | IDaaS 认证的客户端密钥，建议通过环境变量传递而非写入配置文件 |
+
+## 升级到 0.1.0-beta
+
+原先的数字兜底码 `503` 可能变为 `service_unavailable` 等安全的服务端错误码。判断 HTTP 状态请读取状态码。4xx 仍为 `ClientException`，5xx 仍为 `ServerException`。将捕获的异常传给 `com.cloud_idaas.core.exception.ErrorClassifier.classify(error)`，用 `getKind()`、`isThrottling()` 和 `isRetryable()` 决定处理方式。有请求 ID 时可记录 `getRequestId()`。请勿记录响应体或凭据。
+
+普通续期失败会保留有效缓存。预取失败后，尚未到达 stale 阈值时仍可使用。到达该阈值后刷新失败，仅 `LENIENT` 可回退，`STRICT` 返回错误。两种模式均按 1、2、4、8、10 秒封顶的基准冷却，额外增加至多 20% 抖动。有效 `Retry-After` 可延长等待，服务端限制最长 60 秒。
+
+冷启动没有本地冷却。过期时仅清除一次旧的本地冷却，保留服务端限制。首个符合条件的请求触发一次共享刷新，失败后从 1 秒基准重新冷却。不会返回已过期凭据。
+
+仅在没有有效 STS 凭据且遇限流时，共享刷新方才会短重试，最多 3 次。2 秒预算限制可安排的退避。延迟唤醒会消耗后续等待额度，已安排的重试仍可在 3500 毫秒软预算和调用期限内发起。3,500 毫秒软预算计入网络耗时与睡眠，只限制新重试的发起。在途请求稍后成功仍有效，等待方可独立超时。
+
+即使 HTTP 状态为 400，`ThrottlingException` 仍属于限流。
 
 ## 支持与反馈
 

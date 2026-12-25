@@ -1,6 +1,5 @@
 package com.cloud_idaas.adapter.aws.pam;
 
-import com.cloud_idaas.core.config.UserAgentContext;
 import com.cloud_idaas.core.factory.IDaaSCredentialProviderFactory;
 
 /**
@@ -36,18 +35,16 @@ public class IDaaSPamAklessCredentialFactory {
      * @throws IllegalArgumentException if the requested duration is outside the supported range
      */
     public static IDaaSPamAwsCredentialsProvider getAwsCredentialsProvider(String roleArn, Integer durationSeconds) {
-        return UserAgentContext.withComponents(IDaaSPamAwsCredentialsProvider.COMPONENTS, () -> {
-            // A null scope selects the configured default permission set.
-            IDaaSCredentialProviderFactory.RequestContext context =
-                    IDaaSCredentialProviderFactory.captureRequestContextWithProvider(null);
-            return IDaaSPamAwsCredentialsProvider.builder(context.getHttpConfiguration())
-                    .staleValueBehavior(context.getStaleValueBehavior())
-                    .oidcTokenProvider(context.getCredentialProvider())
-                    .developerApiEndpoint(context.getDeveloperApiEndpoint())
-                    .idaasInstanceId(context.getIdaasInstanceId())
-                    .roleArn(roleArn)
-                    .durationSeconds(durationSeconds)
-                    .build();
-        });
+        // A null scope selects the configured default permission set.
+        IDaaSCredentialProviderFactory.RequestContext context =
+                IDaaSCredentialProviderFactory.captureRequestContextWithProvider(null);
+        return IDaaSPamAwsCredentialsProvider.builder(context.getHttpConfiguration())
+                .staleValueBehavior(context.getStaleValueBehavior())
+                .oidcTokenProvider(context.getCredentialProvider())
+                .developerApiEndpoint(context.getDeveloperApiEndpoint())
+                .idaasInstanceId(context.getIdaasInstanceId())
+                .roleArn(roleArn)
+                .durationSeconds(durationSeconds)
+                .build();
     }
 }

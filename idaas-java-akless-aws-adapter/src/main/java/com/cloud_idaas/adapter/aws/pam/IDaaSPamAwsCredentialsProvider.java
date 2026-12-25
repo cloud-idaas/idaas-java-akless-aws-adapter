@@ -6,7 +6,6 @@ import com.cloud_idaas.core.cache.RefreshResult;
 import com.cloud_idaas.core.cache.StaleValueBehavior;
 import com.cloud_idaas.core.config.HttpConfiguration;
 import com.cloud_idaas.core.config.UserAgentConfig;
-import com.cloud_idaas.core.config.UserAgentContext;
 import com.cloud_idaas.core.domain.constants.HttpConstants;
 import com.cloud_idaas.core.exception.CredentialException;
 import com.cloud_idaas.core.http.HttpClient;
@@ -43,11 +42,17 @@ import java.util.Objects;
  */
 public class IDaaSPamAwsCredentialsProvider
         extends AbstractRefreshedCredentialProvider<AwsSessionCredentials>
-        implements AwsCredentialsProvider {
+        implements AwsCredentialsProvider, AutoCloseable {
+
+    /** Release the adapter's managed HTTP pool, leaving injected clients untouched. */
+    @Override public void close() {
+        HttpClientFactory.closeOwnedClient(httpClient);
+    }
     private static final java.util.logging.Logger LOGGER =
             java.util.logging.Logger.getLogger(IDaaSPamAwsCredentialsProvider.class.getName());
-    static final List<String> COMPONENTS = Collections.singletonList(UserAgentConfig.component(
-            IDaaSPamAwsCredentialsProvider.class, "version.properties", "idaas-java-akless-aws-adapter"));
+    static final String COMPONENT = UserAgentConfig.component(
+            IDaaSPamAwsCredentialsProvider.class, "version.properties", "idaas-java-akless-aws-adapter");
+    static final List<String> COMPONENTS = Collections.singletonList(COMPONENT);
 
     private static final int MIN_DURATION_SECONDS = 900;
     private static final int MAX_DURATION_SECONDS = 43200;
@@ -157,12 +162,19 @@ public class IDaaSPamAwsCredentialsProvider
 
     @Override
     public RefreshResult<AwsSessionCredentials> refreshCredential() {
-        return UserAgentContext.withComponents(COMPONENTS, this::requestSessionCredentials);
+        String token = oidcTokenProvider.getOidcToken();
+        RefreshResult<AwsSessionCredentials> result = requestSessionCredentials(token);
+        oidcToken = token;
+        return result;
     }
 
-    private RefreshResult<AwsSessionCredentials> requestSessionCredentials() {
+    @Override
+    protected RefreshResult<AwsSessionCredentials> refreshForCache() {
         String token = oidcTokenProvider.getOidcToken();
-        this.oidcToken = token;
+        return requestSessionCredentials(token).withCommitAction(() -> oidcToken = token);
+    }
+
+    private RefreshResult<AwsSessionCredentials> requestSessionCredentials(String token) {
         Map<String, String> queries = new HashMap<>();
         queries.put(RequestConstants.CLOUD_ACCOUNT_ROLE_EXTERNAL_ID, this.roleArn);
         if (durationSeconds != null) {
@@ -171,13 +183,12 @@ public class IDaaSPamAwsCredentialsProvider
         String url = RequestUtil.composeUrl(this.developerApiEndpoint, this.developerApiPath, queries);
         Map<String, List<String>> headers = new HashMap<>();
         headers.put(HttpConstants.USER_AGENT, Collections.singletonList(
-                UserAgentConfig.compose(httpConfiguration, null, UserAgentContext.currentComponents())));
+                UserAgentConfig.compose(httpConfiguration, COMPONENT)));
         headers.put(HttpConstants.AUTHORIZATION_HEADER, Collections.singletonList(HttpConstants.BEARER + HttpConstants.SPACE + token));
         HttpRequest httpRequest = new HttpRequest.Builder()
                 .httpMethod(HttpMethod.GET)
                 .url(url)
                 .headers(headers)
-                .redactErrorBody(true)
                 .build();
         HttpResponse httpResponse = httpClient.send(httpRequest);
         CredentialJsonFields.PamStsCredential stsResult = CredentialJsonFields.readPamSts(httpResponse.getBody(),
@@ -293,6 +304,7 @@ public class IDaaSPamAwsCredentialsProvider
             asyncCredentialUpdateEnabled(true);
             withClock(clock);
             staleValueBehavior(StaleValueBehavior.LENIENT);
+            coldStartThrottlingRetryEnabled(true);
             this.httpConfiguration = HttpConfiguration.copy(Objects.requireNonNull(configuration, "configuration"));
         }
 

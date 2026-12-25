@@ -35,7 +35,77 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class PamTransportTest {
-    private static final String COMPONENT = "idaas-java-akless-aws-adapter/0.0.3-beta";
+    @Test void closeDisposesOnlyOwnedClients() throws Exception {
+        HttpConfiguration http = new HttpConfiguration();
+        http.setUseHttpsProxy(false);
+        IDaaSPamAwsCredentialsProvider provider = IDaaSPamAwsCredentialsProvider.builder(http)
+                .roleArn("role").idaasInstanceId("fixture").developerApiEndpoint("example.invalid")
+                .oidcTokenProvider(() -> "fixture").build();
+        java.lang.reflect.Field field = provider.getClass().getDeclaredField("httpClient");
+        field.setAccessible(true);
+        Object selected = field.get(provider);
+        com.cloud_idaas.core.http.HttpClient owned = (com.cloud_idaas.core.http.HttpClient) selected;
+        provider.close();
+        assertEquals("HttpClientClosed", assertThrows(com.cloud_idaas.core.exception.ConfigException.class,
+                () -> owned.send(null)).getErrorCode());
+        class Borrowed implements com.cloud_idaas.core.http.HttpClient, AutoCloseable {
+            boolean closed;
+            public HttpResponse send(com.cloud_idaas.core.http.HttpRequest request) { return new HttpResponse(200, "{}"); }
+            public void close() { closed = true; }
+        }
+        Borrowed borrowed = new Borrowed();
+        http.setHttpClient(borrowed);
+        IDaaSPamAwsCredentialsProvider.builder(http)
+                .roleArn("role").idaasInstanceId("fixture").developerApiEndpoint("example.invalid")
+                .oidcTokenProvider(() -> "fixture").build().close();
+        assertFalse(borrowed.closed);
+        assertEquals(200, borrowed.send(null).getStatusCode());
+    }
+
+    @Test void proxySnapshotRejectsAuthenticationWithoutSendingTargetCredentials() throws Exception {
+        for (int status : new int[]{407, 502, 503}) checkProxyFailure(status);
+    }
+
+    private void checkProxyFailure(int status) throws Exception {
+        try (java.net.ServerSocket proxy = new java.net.ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1"))) {
+            proxy.setSoTimeout(4000);
+            java.util.concurrent.FutureTask<String> observed = new java.util.concurrent.FutureTask<>(() -> {
+                try (java.net.Socket socket = proxy.accept()) {
+                    socket.setSoTimeout(4000);
+                    java.io.BufferedReader input = new java.io.BufferedReader(new java.io.InputStreamReader(
+                            socket.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+                    StringBuilder headers = new StringBuilder();
+                    for (String line; (line = input.readLine()) != null && !line.isEmpty();) headers.append(line).append('\n');
+                    socket.getOutputStream().write(("HTTP/1.1 " + status + " Rejected\r\nRetry-After: 00\r\nContent-Length: 0\r\n\r\n")
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    return headers.toString();
+                }
+            });
+            new Thread(observed).start();
+            HttpConfiguration http = new HttpConfiguration();
+            http.setUseHttpsProxy(true);
+            http.setHttpsProxy("http://127.0.0.1:" + proxy.getLocalPort());
+            http.setReadTimeout(2000);
+            IDaaSPamAwsCredentialsProvider provider = IDaaSPamAwsCredentialsProvider.builder(http)
+                    .roleArn("role").idaasInstanceId("fixture").developerApiEndpoint("example.invalid")
+                    .oidcTokenProvider(() -> "private-fixture").build();
+            http.setUseHttpsProxy(false);
+            try {
+                RuntimeException error = assertThrows(RuntimeException.class, provider::resolveCredentials);
+                assertEquals(status != 407, com.cloud_idaas.core.exception.ErrorClassifier.isRetryable(error));
+                proxy.setSoTimeout(100);
+                assertThrows(java.net.SocketTimeoutException.class, proxy::accept);
+            } finally {
+                provider.close();
+            }
+            String head = observed.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(head.startsWith("CONNECT example.invalid:443 "));
+            assertFalse(head.contains("private-fixture"));
+            assertFalse(head.toLowerCase(java.util.Locale.ROOT).contains("authorization:"));
+        }
+    }
+
+    private static final String COMPONENT = "idaas-java-akless-aws-adapter/0.1.0-beta";
     private static final String STS_RESPONSE = "{\"cloudAccountRoleAccessCredential\":{\"awsStsToken\":{\"accessKeyId\":\"sample\",\"secretAccessKey\":\"sample\",\"sessionToken\":\"sample\",\"expiration\":\"2099-01-01T00:00:00Z\"}}}";
     private static final String JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.";
 
@@ -105,7 +175,8 @@ public class PamTransportTest {
         verifyRefreshThreads(false);
     }
 
-    private void verifyRefreshThreads(boolean useDefaultStrategy) throws Exception {
+    @Test
+    void coldStartRetriesThrottlingButRenewalKeepsCommittedDiagnostics() {
         Instant start = Instant.parse("2098-12-31T12:00:00Z");
         AtomicReference<Instant> now = new AtomicReference<>(start);
         Clock clock = new Clock() {
@@ -113,14 +184,52 @@ public class PamTransportTest {
             public ZoneId getZone() { return java.time.ZoneOffset.UTC; }
             public Clock withZone(ZoneId zone) { return this; }
         };
+        AtomicInteger calls = new AtomicInteger();
+        HttpConfiguration http = new HttpConfiguration();
+        http.setHttpClient(request -> {
+            int attempt = calls.incrementAndGet();
+            if (attempt == 2) return new HttpResponse(200, STS_RESPONSE);
+            if (attempt == 4) return new HttpResponse(200,
+                    STS_RESPONSE.replace("2099-01-01T00:00:00Z", "2098-12-31T23:59:59Z"));
+            return new HttpResponse(400, "{\"Code\":\"Throttling.User\"}");
+        });
+        IDaaSPamAwsCredentialsProvider provider = IDaaSPamAwsCredentialsProvider.builder(http, clock)
+                .roleArn("role").idaasInstanceId("instance").developerApiEndpoint("example.invalid")
+                .asyncCredentialUpdateEnabled(false).oidcTokenProvider(() -> "token-" + calls.get()).build();
+        Object first = provider.resolveCredentials();
+        assertEquals(2, calls.get());
+        assertEquals("token-1", provider.getOIDCToken());
+        now.set(start.plusSeconds(36000));
+        assertSame(first, provider.resolveCredentials());
+        assertSame(first, provider.resolveCredentials());
+        assertEquals(3, calls.get());
+        assertEquals("token-1", provider.getOIDCToken());
+        now.set(now.get().plusSeconds(2));
+        assertSame(first, provider.resolveCredentials());
+        assertEquals(4, calls.get());
+        assertEquals("token-1", provider.getOIDCToken());
+    }
+
+    private void verifyRefreshThreads(boolean useDefaultStrategy) throws Exception {
+        Instant start = Instant.parse("2098-12-31T12:00:00Z");
+        AtomicReference<Instant> now = new AtomicReference<>(start);
         java.util.concurrent.CountDownLatch prefetched = new java.util.concurrent.CountDownLatch(1);
         AtomicReference<Thread> refreshThread = new AtomicReference<>();
+        Clock clock = new Clock() {
+            public Instant instant() {
+                // Let the failed prefetch sample its cooldown start before advancing to stale.
+                Instant sampled = now.get();
+                if (Thread.currentThread() == refreshThread.get()) prefetched.countDown();
+                return sampled;
+            }
+            public ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+            public Clock withZone(ZoneId zone) { return this; }
+        };
         AtomicInteger attempts = new AtomicInteger();
         HttpConfiguration http = new HttpConfiguration();
         http.setHttpClient(request -> {
             if (attempts.incrementAndGet() == 1) return new HttpResponse(200, STS_RESPONSE);
             refreshThread.set(Thread.currentThread());
-            prefetched.countDown();
             return new HttpResponse(503, "");
         });
         IDaaSPamAwsCredentialsProvider.Builder builder = IDaaSPamAwsCredentialsProvider.builder(http, clock)
@@ -202,12 +311,14 @@ public class PamTransportTest {
             assertEquals(Collections.singletonList("Bearer test-assertion"), captured.get().get("Authorization"));
             List<String> ua = captured.get().get("User-Agent");
             assertEquals(1, ua.size());
-            assertTrue(ua.get(0).contains("idaas-java-core-sdk/0.0.10-beta"));
-            assertTrue(ua.get(0).contains("test-wrapper/1"));
+            assertTrue(ua.get(0).startsWith(COMPONENT + " idaas-java-core-sdk/0.1.0-beta Java/"), ua.get(0));
+            assertTrue(ua.get(0).contains(" OS("), ua.get(0));
+            assertFalse(ua.get(0).contains("test-wrapper/1"), ua.get(0));
             assertTrue(ua.get(0).contains("app/wire"));
             assertFalse(ua.get(0).contains("hostname/"));
             assertEquals(1, java.util.Arrays.stream(ua.get(0).split(" ")).filter(COMPONENT::equals).count());
-            assertEquals(java.util.Arrays.asList("test-wrapper/1", COMPONENT), upstream.get());
+            assertEquals(Collections.singletonList("test-wrapper/1"), upstream.get());
+            assertFalse(upstream.get().contains(COMPONENT));
             assertTrue(UserAgentContext.currentComponents().isEmpty());
         } finally {
             server.stop(0);
@@ -255,8 +366,10 @@ public class PamTransportTest {
             assertNotNull(provider.resolveCredentials());
             assertEquals(1, pamCalls.get());
             assertEquals(2, userAgents.size());
+            assertTrue(userAgents.get(0).startsWith("idaas-java-core-sdk/"), userAgents.get(0));
+            assertFalse(userAgents.get(0).contains(COMPONENT), userAgents.get(0));
+            assertTrue(userAgents.get(1).startsWith(COMPONENT + " idaas-java-core-sdk/"), userAgents.get(1));
             for (String ua : userAgents) {
-                assertTrue(ua.contains(COMPONENT), ua);
                 assertTrue(ua.contains("deployment/test"), ua);
                 assertFalse(ua.contains("hostname/"), ua);
             }
@@ -381,6 +494,12 @@ public class PamTransportTest {
             now.set(start.plusSeconds(100));
             assertThrows(com.cloud_idaas.core.exception.CacheException.class, provider::resolveCredentials);
             assertEquals(3, attempts.get());
+            now.set(start.plusSeconds(100).plusMillis(100));
+            assertThrows(com.cloud_idaas.core.exception.CacheException.class, provider::resolveCredentials);
+            assertEquals(3, attempts.get());
+            now.set(start.plusSeconds(102));
+            assertThrows(com.cloud_idaas.core.exception.CacheException.class, provider::resolveCredentials);
+            assertEquals(4, attempts.get());
         }
     }
 
@@ -465,6 +584,13 @@ public class PamTransportTest {
         ClientException denied = assertThrows(ClientException.class, () ->
                 refreshWith(request -> new HttpResponse(403, STS_RESPONSE)));
         assertEquals(403, denied.getStatusCode());
+        HttpResponse throttled = new HttpResponse(400, "{\"error_code\":\"Throttling.Api\",\"message\":\"private-marker\"}");
+        throttled.setHeaders(java.util.Collections.singletonMap("x-IDaaS-Request-ID", "reqpre_cloud"));
+        ClientException gateway = assertThrows(ClientException.class, () ->
+                refreshWith(request -> throttled));
+        assertEquals("Throttling.Api", gateway.getErrorCode());
+        assertEquals("reqpre_cloud", gateway.getRequestId());
+        assertFalse(gateway.getMessage().contains("private-marker"));
 
         HttpException failure = assertThrows(HttpException.class, () ->
                 refreshWith(request -> { throw new IllegalStateException("private-marker"); }));
